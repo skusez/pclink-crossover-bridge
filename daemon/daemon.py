@@ -108,13 +108,41 @@ class Daemon:
                 self.ctx = None
                 return False
         # async read pipeline + event loop
+        self.transfers = []
         for _ in range(NUM_URBS):
             t = self.handle.getTransfer()
             t.setBulk(EP_IN, URB_SIZE, callback=self._on_in, timeout=0)
             t.submit()
             self.transfers.append(t)
-        threading.Thread(target=self._event_loop, daemon=True).start()
+        threading.Thread(target=self._event_loop, args=(self.ctx,),
+                         daemon=True).start()
         return True
+
+    def teardown_usb(self):
+        """Drop a dead/stale device so the next ENUM can reclaim it
+        (e.g. after the ECU power-cycles and re-enumerates)."""
+        with self.usb_lock:
+            h, ctx = self.handle, self.ctx
+            self.handle = None
+            self.ctx = None
+        if h is None:
+            return
+        print("[daemon] tearing down stale USB state")
+        for t in self.transfers:
+            try:
+                t.cancel()
+            except Exception:
+                pass
+        self.transfers = []
+        time.sleep(0.35)  # let the event loop thread notice and exit
+        try:
+            h.close()
+        except Exception:
+            pass
+        try:
+            ctx.close()
+        except Exception:
+            pass
 
     def _ctrl(self, h, req, value, index=SIO_IDX):
         h.controlWrite(0x40, req, value, index, b"", timeout=1000)
@@ -142,10 +170,10 @@ class Daemon:
             except Exception:
                 pass
 
-    def _event_loop(self):
-        while self.handle is not None:
+    def _event_loop(self, ctx):
+        while self.ctx is ctx and self.handle is not None:
             try:
-                self.ctx.handleEventsTimeout(0.2)
+                ctx.handleEventsTimeout(0.2)
             except Exception as e:
                 print(f"[daemon] event loop error: {e}")
                 return
@@ -177,6 +205,23 @@ class Daemon:
 
     # ---------------- control ----------------
     def dispatch(self, line):
+        """USB-error-safe wrapper: a vanished device (ECU power cycle)
+        tears down state and retries once — the device usually
+        re-enumerates within moments."""
+        try:
+            return self._dispatch(line)
+        except usb1.USBError as e:
+            print(f"[daemon] USB error: {e} — resetting")
+            self.teardown_usb()
+            try:
+                return self._dispatch(line)
+            except usb1.USBError:
+                return "ERR usb gone"
+        except Exception as e:
+            print(f"[daemon] dispatch error: {e}")
+            return f"ERR {e}"
+
+    def _dispatch(self, line):
         parts = line.split()
         if not parts:
             return "ERR empty"
@@ -261,6 +306,10 @@ class Daemon:
                 break
             try:
                 h.bulkWrite(EP_OUT, data, timeout=2000)
+            except usb1.USBError as e:
+                print(f"[daemon] USB write error: {e} — resetting")
+                self.teardown_usb()
+                break
             except Exception as e:
                 print(f"[daemon] USB write error: {e}")
                 break
