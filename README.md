@@ -1,6 +1,6 @@
-# PCLink CrossOver Bridge
+# PCLink CrossOver/Wine Bridge
 
-**Tune your Link ECU from a Mac.** This bridge lets [PCLink G5](https://linkecu.com/software-support/pclink-downloads/) — Link's Windows-only tuning software — running under [CrossOver](https://www.codeweavers.com/crossover) connect to a Link ECU over USB, at full speed (80–90 Hz realtime rate on an M4 MacBook).
+**Tune your Link ECU from a Mac.** This bridge lets [PCLink G5](https://linkecu.com/software-support/pclink-downloads/) — Link's Windows-only tuning software — running under [CrossOver](https://www.codeweavers.com/crossover) **or free [Wine](https://www.winehq.org/)** connect to a Link ECU over USB, at full speed (80–90 Hz realtime rate on an M4 MacBook).
 
 No Windows VM. No kernel extensions. No SIP changes.
 
@@ -21,7 +21,9 @@ The daemon keeps 32 asynchronous 16 KB USB read requests permanently queued (the
 
 - Apple Silicon or Intel Mac
 - [Homebrew](https://brew.sh)
-- [CrossOver](https://www.codeweavers.com/crossover) with **PCLink G5 installed in a bottle**
+- **One of:**
+  - [CrossOver](https://www.codeweavers.com/crossover) (paid) with PCLink G5 installed in a bottle, or
+  - free [Wine](https://www.winehq.org/): `brew install --cask wine-stable`, then install PCLink with `wine PCLinkG5_Setup.exe` (prefix at `~/.wine`; set `WINEPREFIX` if you use a custom one)
 - A Link G4X/G5-family ECU that appears in `ioreg -p IOUSB` as `Link ECU` (VID `0x0403`, PID `0x7069`)
 
 ## Install
@@ -33,9 +35,10 @@ cd pclink-crossover-bridge
 ```
 
 The installer:
-1. installs `libusb` via Homebrew and sets up a Python venv in `~/.pclink-bridge`
-2. backs up the bottle's original `ftd2xx.dll` (as `ftd2xx.dll.orig`) and installs the shim
-3. creates **`PCLink G5 (ECU).app`** in `~/Applications` — a one-click launcher that starts the daemon and then PCLink
+1. auto-detects PCLink in your CrossOver bottles or Wine prefix (override with `PCLINK_DIR='/path/to/PCLink G5' ./install.sh`)
+2. installs `libusb` via Homebrew and sets up a Python venv in `~/.pclink-bridge`
+3. backs up the original `ftd2xx.dll` (as `ftd2xx.dll.orig`) and installs the shim
+4. creates **`PCLink G5 (ECU).app`** in `~/Applications` — a one-click launcher that starts the daemon and then PCLink (via CrossOver or Wine, whichever you have)
 
 It ships a prebuilt shim DLL. To compile it yourself instead: `brew install mingw-w64`, then run with `BUILD_SHIM=1 ./install.sh` (or see [shim/build.sh](shim/build.sh)).
 

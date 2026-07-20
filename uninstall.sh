@@ -1,15 +1,18 @@
 #!/bin/bash
-# PCLink CrossOver Bridge — uninstaller: restores the original ftd2xx.dll
-# and removes the daemon, venv, and launcher app.
+# PCLink CrossOver/Wine Bridge — uninstaller: restores the original
+# ftd2xx.dll and removes the daemon, venv, and launcher app.
 set -euo pipefail
 
-BOTTLES="$HOME/Library/Application Support/CrossOver/Bottles"
+restore_in() {  # $1 = root, $2 = maxdepth
+    [ -d "$1" ] || return 0
+    find "$1" -maxdepth "$2" -name "ftd2xx.dll.orig" 2>/dev/null | while read -r ORIG; do
+        cp "$ORIG" "${ORIG%.orig}"
+        echo "Restored original ftd2xx.dll in $(dirname "$ORIG")"
+    done
+}
 
-ORIG="$(find "$BOTTLES" -maxdepth 5 -name "ftd2xx.dll.orig" 2>/dev/null | head -1)"
-if [ -n "$ORIG" ]; then
-    cp "$ORIG" "${ORIG%.orig}"
-    echo "Restored original ftd2xx.dll in $(dirname "$ORIG")"
-fi
+restore_in "$HOME/Library/Application Support/CrossOver/Bottles" 6
+restore_in "${WINEPREFIX:-$HOME/.wine}/drive_c" 5
 
 pkill -f "pclink-bridge/daemon.py" 2>/dev/null || true
 rm -rf "$HOME/.pclink-bridge"

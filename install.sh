@@ -1,14 +1,17 @@
 #!/bin/bash
-# PCLink CrossOver Bridge — installer
+# PCLink CrossOver/Wine Bridge — installer
 #
-# Lets PCLink G5 (running in CrossOver on macOS) talk to a Link ECU
-# over USB. Run this AFTER installing CrossOver and PCLink G5.
+# Lets PCLink G5 (running under CrossOver OR plain Wine on macOS) talk
+# to a Link ECU over USB. Run this AFTER installing PCLink G5 in your
+# CrossOver bottle or Wine prefix.
 #
-# Usage:  ./install.sh
+# Usage:
+#   ./install.sh                     # auto-detect CrossOver / Wine
+#   PCLINK_DIR=/path/to/PCLink\ G5 ./install.sh   # explicit override
+#   BUILD_SHIM=1 ./install.sh        # compile the DLL yourself (mingw-w64)
 set -euo pipefail
 
 BRIDGE_DIR="$HOME/.pclink-bridge"
-BOTTLES="$HOME/Library/Application Support/CrossOver/Bottles"
 REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 step() { printf "\n\033[1;36m==> %s\033[0m\n" "$*"; }
@@ -21,13 +24,44 @@ step "Checking prerequisites"
 
 command -v brew >/dev/null 2>&1 || die "Homebrew is required. Install it from https://brew.sh then re-run."
 
-[ -d "$BOTTLES" ] || die "CrossOver bottles folder not found. Install CrossOver and create a bottle with PCLink G5 first."
+# ---- find PCLink G5 in a CrossOver bottle or a Wine prefix ----
+PCLINK_EXE=""
+FLAVOR=""
 
-# find the PCLink G5 install inside any bottle
-PCLINK_EXE="$(find "$BOTTLES" -maxdepth 5 -path "*/PCLink G5/PCLink.exe" 2>/dev/null | head -1)"
-[ -n "$PCLINK_EXE" ] || die "PCLink G5 not found in any CrossOver bottle. Install PCLink G5 inside a bottle first."
+find_pclink() {  # $1 = root dir to search
+    [ -d "$1" ] || return 0
+    find "$1" -maxdepth "${2:-6}" -path "*/PCLink G5/PCLink.exe" 2>/dev/null | head -1
+}
+
+if [ -n "${PCLINK_DIR:-}" ]; then
+    [ -f "$PCLINK_DIR/PCLink.exe" ] || die "PCLINK_DIR set but no PCLink.exe inside it."
+    PCLINK_EXE="$PCLINK_DIR/PCLink.exe"
+    FLAVOR="custom"
+fi
+
+if [ -z "$PCLINK_EXE" ]; then
+    PCLINK_EXE="$(find_pclink "$HOME/Library/Application Support/CrossOver/Bottles" 6)"
+    [ -n "$PCLINK_EXE" ] && FLAVOR="crossover"
+fi
+
+if [ -z "$PCLINK_EXE" ]; then
+    for PREFIX in "${WINEPREFIX:-}" "$HOME/.wine"; do
+        [ -n "$PREFIX" ] || continue
+        PCLINK_EXE="$(find_pclink "$PREFIX/drive_c" 5)"
+        if [ -n "$PCLINK_EXE" ]; then
+            FLAVOR="wine"
+            WINE_PREFIX_DIR="$PREFIX"
+            break
+        fi
+    done
+fi
+
+[ -n "$PCLINK_EXE" ] || die "PCLink G5 not found.
+Searched: CrossOver bottles, \$WINEPREFIX, ~/.wine
+Install PCLink G5 first, or point me at it:  PCLINK_DIR='/path/to/PCLink G5' ./install.sh"
+
 PCLINK_DIR="$(dirname "$PCLINK_EXE")"
-echo "Found PCLink: $PCLINK_DIR"
+echo "Found PCLink ($FLAVOR): $PCLINK_DIR"
 
 # ---------------------------------------------------------------- deps
 step "Installing dependencies (libusb via Homebrew)"
@@ -45,19 +79,18 @@ step "Installing the bridge daemon"
 cp "$REPO_DIR/daemon/daemon.py" "$BRIDGE_DIR/daemon.py"
 cat > "$BRIDGE_DIR/start-bridge.sh" <<'EOF'
 #!/bin/zsh
-# PCLink ECU bridge daemon — run before launching PCLink in CrossOver.
+# PCLink ECU bridge daemon — run before launching PCLink.
 # Logs: ~/.pclink-bridge/daemon.log
 exec ~/.pclink-bridge/venv/bin/python -u ~/.pclink-bridge/daemon.py
 EOF
 chmod +x "$BRIDGE_DIR/start-bridge.sh"
 
 # ---------------------------------------------------------------- shim dll
-step "Installing the ftd2xx.dll shim into the bottle"
+step "Installing the ftd2xx.dll shim"
 if [ ! -f "$PCLINK_DIR/ftd2xx.dll.orig" ]; then
     cp "$PCLINK_DIR/ftd2xx.dll" "$PCLINK_DIR/ftd2xx.dll.orig"
     echo "Original ftd2xx.dll backed up as ftd2xx.dll.orig"
 fi
-# use a locally built dll if present, else the prebuilt one
 if command -v i686-w64-mingw32-gcc >/dev/null 2>&1 && [ "${BUILD_SHIM:-0}" = "1" ]; then
     echo "Building shim from source (BUILD_SHIM=1)..."
     (cd "$REPO_DIR/shim" && i686-w64-mingw32-gcc -shared -O2 -o ftd2xx.dll \
@@ -67,31 +100,56 @@ else
     cp "$REPO_DIR/prebuilt/ftd2xx.dll" "$PCLINK_DIR/ftd2xx.dll"
 fi
 
-# restart the bottle so PCLink loads the new dll next launch
-for WS in "/Applications/CrossOver.app" "$HOME/Applications/CrossOver.app"; do
-    [ -x "$WS/Contents/SharedSupport/CrossOver/bin/wineserver" ] && \
-        "$WS/Contents/SharedSupport/CrossOver/bin/wineserver" -k 2>/dev/null || true
-done
+# restart wine so PCLink loads the new dll on next launch
+case "$FLAVOR" in
+    crossover)
+        for WS in "/Applications/CrossOver.app" "$HOME/Applications/CrossOver.app"; do
+            [ -x "$WS/Contents/SharedSupport/CrossOver/bin/wineserver" ] && \
+                "$WS/Contents/SharedSupport/CrossOver/bin/wineserver" -k 2>/dev/null || true
+        done
+        ;;
+    wine)
+        command -v wineserver >/dev/null 2>&1 && \
+            WINEPREFIX="$WINE_PREFIX_DIR" wineserver -k 2>/dev/null || true
+        ;;
+esac
 
 # ---------------------------------------------------------------- launcher
 step "Creating one-click launcher app"
-LAUNCHER="$(find "$HOME/Applications/CrossOver" -maxdepth 2 -name "PCLink*.app" 2>/dev/null | head -1)"
-if [ -n "$LAUNCHER" ]; then
+make_launcher() {  # $1 = shell command that opens PCLink
+    local OSA_SRC
     OSA_SRC="$(mktemp)"
     cat > "$OSA_SRC" <<EOF
 do shell script "pgrep -f 'pclink-bridge/daemon.py' >/dev/null || { nohup \$HOME/.pclink-bridge/venv/bin/python -u \$HOME/.pclink-bridge/daemon.py > \$HOME/.pclink-bridge/daemon.log 2>&1 & sleep 1; }"
-do shell script "open -a \"$LAUNCHER\""
+do shell script "$1"
 EOF
     osacompile -o "$HOME/Applications/PCLink G5 (ECU).app" "$OSA_SRC"
     rm -f "$OSA_SRC"
-    ICON="$LAUNCHER/Contents/Resources/CrossOverHelper.icns"
-    [ -f "$ICON" ] && cp "$ICON" \
-        "$HOME/Applications/PCLink G5 (ECU).app/Contents/Resources/applet.icns" && \
-        touch "$HOME/Applications/PCLink G5 (ECU).app"
     echo "Launcher: ~/Applications/PCLink G5 (ECU).app"
+}
+
+mkdir -p "$HOME/Applications"
+if [ "$FLAVOR" = "crossover" ]; then
+    CX_APP="$(find "$HOME/Applications/CrossOver" -maxdepth 2 -name "PCLink*.app" 2>/dev/null | head -1)"
+    if [ -n "$CX_APP" ]; then
+        make_launcher "open -a \\\"$CX_APP\\\""
+        ICON="$CX_APP/Contents/Resources/CrossOverHelper.icns"
+        [ -f "$ICON" ] && cp "$ICON" \
+            "$HOME/Applications/PCLink G5 (ECU).app/Contents/Resources/applet.icns" && \
+            touch "$HOME/Applications/PCLink G5 (ECU).app"
+    else
+        echo "NOTE: no CrossOver launcher app found — start the daemon manually"
+        echo "      with ~/.pclink-bridge/start-bridge.sh before opening PCLink."
+    fi
+elif [ "$FLAVOR" = "wine" ] && command -v wine >/dev/null 2>&1; then
+    WINE_BIN="$(command -v wine)"
+    # C:-style path for wine (prefix-relative)
+    WIN_PATH="C:\\\\${PCLINK_EXE#"$WINE_PREFIX_DIR"/drive_c/}"
+    WIN_PATH="${WIN_PATH//\//\\\\}"
+    make_launcher "WINEPREFIX=\\\"$WINE_PREFIX_DIR\\\" \\\"$WINE_BIN\\\" \\\"$WIN_PATH\\\" >/dev/null 2>&1 &"
 else
-    echo "NOTE: no CrossOver launcher app found — start the daemon manually"
-    echo "      with ~/.pclink-bridge/start-bridge.sh before opening PCLink."
+    echo "NOTE: couldn't build a launcher for flavor '$FLAVOR' — start the"
+    echo "      daemon manually with ~/.pclink-bridge/start-bridge.sh first."
 fi
 
 # ---------------------------------------------------------------- done
