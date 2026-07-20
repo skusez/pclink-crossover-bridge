@@ -1,0 +1,12 @@
+LIBRARY FTD2XX.DLL
+EXPORTS
+    FT_Open                     @1
+    FT_Close                    @2
+    FT_Read                     @3
+    FT_Write                    @4
+    FT_SetBaudRate              @7
+    FT_SetDataCharacteristics   @8
+    FT_Purge                    @16
+    FT_SetTimeouts              @17
+    FT_CreateDeviceInfoList     @70
+    FT_GetDeviceInfoDetail      @72
