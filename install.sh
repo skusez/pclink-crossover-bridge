@@ -114,6 +114,25 @@ case "$FLAVOR" in
         ;;
 esac
 
+# ---------------------------------------------------------------- autostart
+step "Installing LaunchAgent (daemon starts at login, restarts if it dies)"
+if [ "${NO_AUTOSTART:-0}" = "1" ]; then
+    echo "Skipped (NO_AUTOSTART=1). Start manually with ~/.pclink-bridge/start-bridge.sh"
+else
+    PLIST="$HOME/Library/LaunchAgents/com.pclink.bridge.plist"
+    mkdir -p "$HOME/Library/LaunchAgents"
+    sed "s|__HOME__|$HOME|g" "$REPO_DIR/launchd/com.pclink.bridge.plist.template" > "$PLIST"
+    pkill -f "pclink-bridge/daemon.py" 2>/dev/null || true
+    launchctl bootout "gui/$(id -u)/com.pclink.bridge" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || true
+    sleep 2
+    if launchctl print "gui/$(id -u)/com.pclink.bridge" 2>/dev/null | grep -q "state = running"; then
+        echo "LaunchAgent active — daemon survives reboots."
+    else
+        echo "WARNING: LaunchAgent did not start; use ~/.pclink-bridge/start-bridge.sh"
+    fi
+fi
+
 # ---------------------------------------------------------------- launcher
 step "Creating one-click launcher app"
 make_launcher() {  # $1 = shell command that opens PCLink

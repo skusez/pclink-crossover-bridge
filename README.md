@@ -38,7 +38,8 @@ The installer:
 1. auto-detects PCLink in your CrossOver bottles or Wine prefix (override with `PCLINK_DIR='/path/to/PCLink G5' ./install.sh`)
 2. installs `libusb` via Homebrew and sets up a Python venv in `~/.pclink-bridge`
 3. backs up the original `ftd2xx.dll` (as `ftd2xx.dll.orig`) and installs the shim
-4. creates **`PCLink G5 (ECU).app`** in `~/Applications` — a one-click launcher that starts the daemon and then PCLink (via CrossOver or Wine, whichever you have)
+4. installs a **LaunchAgent** so the daemon starts at login and restarts if it ever dies (skip with `NO_AUTOSTART=1 ./install.sh`)
+5. creates **`PCLink G5 (ECU).app`** in `~/Applications` — a one-click launcher that starts the daemon and then PCLink (via CrossOver or Wine, whichever you have)
 
 It ships a prebuilt shim DLL. To compile it yourself instead: `brew install mingw-w64`, then run with `BUILD_SHIM=1 ./install.sh` (or see [shim/build.sh](shim/build.sh)).
 
@@ -52,7 +53,8 @@ It ships a prebuilt shim DLL. To compile it yourself instead: `brew install ming
 
 | Symptom | Meaning |
 |---|---|
-| ECU not in *Search For ECU* | Daemon not running (`pgrep -f daemon.py`), or ECU not enumerating — check `ioreg -p IOUSB \| grep -i link` |
+| ECU not in *Search For ECU* | Daemon not running (`pgrep -f daemon.py`), or ECU not enumerating — check `ioreg -p IOUSB \| grep -i link`. With the LaunchAgent installed the daemon should always be up: `launchctl print gui/$(id -u)/com.pclink.bridge` |
+| PCLink won't launch / hangs on startup | Orphaned Wine processes wedging the bottle. Check for ones dated days ago with `ps -eo pid,lstart,command \| grep '\.exe'`, then `pkill -9 -f 'system32'` and relaunch |
 | `NOT_ENOUGH_BYTES_RET` | Host-side byte loss — check `~/.pclink-bridge/daemon.log`; make sure only one daemon instance runs |
 | `Protocol Error` mid-session | Usually the **ECU browning out** (e.g. cranking with a weak battery). The USB side is Mac-powered and survives; the ECU's processor resets. Not a bridge fault. |
 | Daemon says `device not found` | Another process has claimed the FTDI chip, or the ECU is unplugged |

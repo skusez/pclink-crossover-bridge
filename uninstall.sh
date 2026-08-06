@@ -14,6 +14,8 @@ restore_in() {  # $1 = root, $2 = maxdepth
 restore_in "$HOME/Library/Application Support/CrossOver/Bottles" 6
 restore_in "${WINEPREFIX:-$HOME/.wine}/drive_c" 5
 
+launchctl bootout "gui/$(id -u)/com.pclink.bridge" 2>/dev/null || true
+rm -f "$HOME/Library/LaunchAgents/com.pclink.bridge.plist"
 pkill -f "pclink-bridge/daemon.py" 2>/dev/null || true
 rm -rf "$HOME/.pclink-bridge"
 rm -rf "$HOME/Applications/PCLink G5 (ECU).app"

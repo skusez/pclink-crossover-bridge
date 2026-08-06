@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.pclink.bridge</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__HOME__/.pclink-bridge/venv/bin/python</string>
+        <string>-u</string>
+        <string>__HOME__/.pclink-bridge/daemon.py</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- don't hammer restarts if it fails at boot before USB is ready -->
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>StandardOutPath</key>
+    <string>__HOME__/.pclink-bridge/daemon.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.pclink-bridge/daemon.log</string>
+
+    <key>ProcessType</key>
+    <string>Interactive</string>
+</dict>
+</plist>
